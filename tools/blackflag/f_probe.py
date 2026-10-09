@@ -58,6 +58,11 @@ def churn(tag, a, n=0x1800, dt=0.15):
         tag, a, len(diff), ', '.join('+%X(%d)' % (r * 16, c) for r, c in top)))
 
 
+def is_ptr(v):
+    # heap or data pointer candidates (module 0x400000..0xF30000 excluded)
+    return 0x10000 < v < 0xFF000000 and not (0x400000 <= v < 0xF30000)
+
+
 class MBI(ctypes.Structure):
     _fields_ = [("BaseAddress", ctypes.c_void_p), ("AllocationBase", ctypes.c_void_p),
                 ("AllocationProtect", ctypes.c_ulong), ("RegionSize", ctypes.c_size_t),
@@ -102,6 +107,9 @@ for a in chars:
         scored.append((d, a))
 scored.sort(reverse=True)
 d, a = scored[0]
+if d < 0.5:
+    print('NO LIVE WALKER (best moved %.2fm in 1s) - world likely paused/focus lost' % d)
+    sys.exit(1)
 ctl = u32(a + 0xE8)
 kb = u32(a + 0x60)
 cnt = u16(a + 0x66)
@@ -123,9 +131,16 @@ if c14:
     cands = []
     for off in range(0x40, 0x100, 4):
         v = u32(node + off)
-        if 0x10000 < v < 0x7FFF0000:
+        if is_ptr(v):
             cands.append((off, v))
+    # node+0x90 looks like {count, ptr, ptr, ptr} - grab the array entries too
+    cnt90 = u32(node + 0x90)
+    if 0 < cnt90 < 64:
+        for k in range(min(cnt90, 6)):
+            v = u32(node + 0x94 + k * 4)
+            if is_ptr(v):
+                cands.append((0x94 + k * 4, v))
     print('== pointer candidates under node: %s ==' % ', '.join('+%X->0x%08X' % c for c in cands))
     churn('node', node)
-    for off, v in cands[:8]:
+    for off, v in cands[:10]:
         churn('node+%X' % off, v, 0x800)
